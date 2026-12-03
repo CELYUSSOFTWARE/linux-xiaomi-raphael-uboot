@@ -51,7 +51,7 @@ env:
   HOSTNAME: xiaomi-raphael
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   generate-matrix:
@@ -157,7 +157,6 @@ jobs:
     needs: generate-matrix
     name: ${{ format('构建 {0}-{1}', matrix.system_type, matrix.kernel_version) }}
     runs-on: ubuntu-24.04-arm
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -284,163 +283,3 @@ jobs:
           rm -rf xiaomi-raphael-debs_* 2>/dev/null || true
           rm -f rootfs.img 2>/dev/null || true
 
-  release:
-    needs: [generate-matrix, build]
-    if: github.event_name == 'workflow_dispatch' && needs.build.result == 'success'
-    name: 发布统一 Release
-    runs-on: ubuntu-24.04
-    steps:
-      - name: 下载所有产物
-        uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          pattern: rootfs-*
-          merge-multiple: false
-
-      - name: 准备 Release 信息
-        id: release-info
-        run: |
-          TIMESTAMP=$(TZ='Asia/Shanghai' date +'%Y-%m-%d %H:%M:%S')
-          
-          # 统一使用 latest 标签
-          TAG="latest"
-          RELEASE_TITLE="小米 Raphael 镜像构建"
-          
-          echo "tag=${TAG}" >> $GITHUB_OUTPUT
-          echo "name=${RELEASE_TITLE}" >> $GITHUB_OUTPUT
-          echo "timestamp=${TIMESTAMP}" >> $GITHUB_OUTPUT
-
-      - name: 生成 Release 描述和分类文件
-        id: classify
-        run: |
-          TIMESTAMP="${{ steps.release-info.outputs.timestamp }}"
-          ARTIFACTS_DIR="artifacts"
-          RELEASE_DIR="release-files"
-          
-          # 创建统一发布目录
-          mkdir -p "${RELEASE_DIR}"
-          
-          # 初始化数组
-          LARGE_FILES=""
-          FILE_LIST=""
-          
-          # GitHub Release 单个文件大小限制：2GB = 2147483648 字节
-          SIZE_LIMIT=2147483648
-          
-          # 遍历所有产物 (find 递归, 兼容单/多 artifact 下载布局: 单 artifact 直接解压到根, 多 artifact 在子目录)
-          while IFS= read -r file; do
-            [ -f "$file" ] || continue
-
-            filename=$(basename "$file")
-            filesize=$(stat -c%s "$file")
-
-            # 解析文件名信息
-            # 格式: rootfs-{system_type}-{kernel_version}-{os_version}[-{desktop_env}].7z
-            IFS='-' read -ra PARTS <<< "${filename%.7z}"
-            SYSTEM_TYPE="${PARTS[1]}"
-            KERNEL_VER="${PARTS[2]}"
-            OS_VER="${PARTS[3]}"
-
-            # 获取校验和
-            shafile="${file%.7z}.sha256"
-            if [ -f "$shafile" ]; then
-              SHA256=$(awk 'NR==1 {print $1}' "$shafile")
-            else
-              SHA256=$(sha256sum "$file" | awk '{print $1}')
-            fi
-
-            # 构建文件信息行
-            FILE_INFO="| ${filename} | ${SYSTEM_TYPE} | ${KERNEL_VER} | ${OS_VER} |"
-
-            if [ "$filesize" -gt "$SIZE_LIMIT" ]; then
-              # 大文件：不加入 Release，保留在 Artifacts
-              LARGE_FILES="${LARGE_FILES}
-          - ${filename} (${filesize} bytes)"
-              FILE_LIST="${FILE_LIST}
-          - ⚠️ **${filename}** (文件过大，请从 Artifacts 下载)"
-            else
-              # 小文件：加入 Release，创建符号链接到统一目录
-              ln -sf "$(realpath "$file")" "${RELEASE_DIR}/${filename}"
-              FILE_LIST="${FILE_LIST}
-          - ✅ **${filename}**"
-            fi
-
-            # 收集校验和信息
-            SHA256_LIST="${SHA256_LIST}
-          ${filename}: ${SHA256}"
-          done < <(find "${ARTIFACTS_DIR}" -type f -name '*.7z')
-          
-          # 列出要上传的文件
-          echo "要上传到 Release 的文件:"
-          ls -la ${RELEASE_DIR}/
-          
-          {
-            echo "large_files<<EOF"
-            echo "$LARGE_FILES"
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
-          {
-            echo "file_list<<EOF"
-            echo "$FILE_LIST"
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
-          {
-            echo "sha256_list<<EOF"
-            echo "$SHA256_LIST"
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
-
-      - name: 创建 Release 描述
-        id: description
-        run: |
-          TIMESTAMP="${{ steps.release-info.outputs.timestamp }}"
-          FILE_LIST="${{ steps.classify.outputs.file_list }}"
-          LARGE_FILES="${{ steps.classify.outputs.large_files }}"
-          SHA256_LIST="${{ steps.classify.outputs.sha256_list }}"
-          
-          {
-            echo "body<<EOF"
-            echo "## 小米 Raphael (K20 Pro) 系统镜像集合"
-            echo ""
-            echo "> 自动构建版本 - ${TIMESTAMP}"
-            echo ""
-            echo "### 📦 镜像列表"
-            echo "| 文件名 | 系统类型 | 内核版本 | 系统版本 |"
-            echo "|--------|----------|----------|----------|"
-            echo "$FILE_LIST"
-            echo ""
-            echo "### 🔒 SHA256 校验和"
-            echo "\`\`\`"
-            echo "$SHA256_LIST"
-            echo "\`\`\`"
-            echo ""
-            if [ -n "$LARGE_FILES" ]; then
-              echo "### ⚠️ 大文件提示"
-              echo "以下文件超过 2GB，未上传到 Release，请从 Artifacts 下载："
-              echo "$LARGE_FILES"
-              echo ""
-            fi
-            echo "### 🔑 默认凭据"
-            echo "- **用户**: \`user\` / **密码**: \`1234\`"
-            echo "- **用户**: \`root\` / **密码**: \`1234\`"
-            echo ""
-            echo "### 🌐 网络连接 (USB NCM)"
-            echo "- 设备 IP: \`172.16.42.1\`"
-            echo "- SSH 命令: \`ssh user@172.16.42.1\`"
-            echo ""
-            echo "---"
-            echo "*Built with ❤️ by GitHub Actions*"
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
-
-      - name: 发布 Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.release-info.outputs.tag }}
-          name: ${{ steps.release-info.outputs.name }}
-          body: ${{ steps.description.outputs.body }}
-          draft: false
-          prerelease: false
-          files: release-files/*.7z
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
