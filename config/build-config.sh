@@ -7,6 +7,12 @@ system_config() {
       echo "IS_DESKTOP=false"
       echo "DESKTOP_ENV="
       ;;
+    "debian-xfce-lite")
+      echo "DEBIAN_VERSION=${DEBIAN_VERSION:-trixie}"
+      echo "IMAGE_SIZE=8G"
+      echo "IS_DESKTOP=true"
+      echo "DESKTOP_ENV=xfce"
+      ;;
     "debian-gnome")
       echo "DEBIAN_VERSION=${DEBIAN_VERSION:-trixie}"
       echo "IMAGE_SIZE=8G"
