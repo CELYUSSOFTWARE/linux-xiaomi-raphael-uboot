@@ -30,6 +30,9 @@ DEVICE_PACKAGES="rmtfs protection-domain-mapper tqftpserv qrtr-tools libqmi-util
 
 if [[ "$SYSTEM_TYPE" != *"server"* ]]; then
     case "$DESKTOP_ENV" in
+            "xfce")
+            XFCE_PACKAGES="xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings thunar xfce4-terminal xserver-xorg-core xserver-xorg-input-libinput xinit dbus-x11 libgl1-mesa-dri mesa-utils"
+            ;;
         "gnome")
             if [[ "$SYSTEM_TYPE" == *"ubuntu-"* ]]; then
                 DESKTOP_PACKAGES="ubuntu-desktop"
@@ -64,6 +67,10 @@ fi
 
 echo "[$(date +'%Y-%m-%d %H:%M:%S')]   └─ 开始安装（这可能需要几分钟...）"
 chroot rootdir apt-get install -y $ALL_PACKAGES parted
+if [[ "$DESKTOP_ENV" == "xfce" ]]; then
+    echo "Installing XFCE Lite packages..."
+    chroot rootdir apt-get install -y --no-install-recommends $XFCE_PACKAGES
+fi
 
 echo "[$(date +'%Y-%m-%d %H:%M:%S')]   └─ 安装 systemd-boot (U-Boot 引导链)"
 chroot rootdir bash -c 'apt-get install -y systemd-boot-efi 2>/dev/null || apt-get install -y systemd-boot 2>/dev/null || true'
